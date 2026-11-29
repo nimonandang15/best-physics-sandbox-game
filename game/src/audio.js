@@ -7,8 +7,11 @@ export class SoundFX {
     this.enabled = true;
   }
 
+  // Lazily build the context (first gesture only) and resume it when the
+  // browser has it suspended. Returns the context, or null when audio is
+  // unavailable — every effect treats null as "stay silent".
   ensure() {
-    if (!this.audioCtx) {
+    if (this.audioCtx === null) {
       try {
         const Ctor = window.AudioContext || window.webkitAudioContext;
         this.audioCtx = new Ctor();
@@ -16,18 +19,24 @@ export class SoundFX {
         this.audioCtx = null;
       }
     }
-    if (this.audioCtx && this.audioCtx.state === 'suspended') this.audioCtx.resume();
-    return this.audioCtx;
+    const ctx = this.audioCtx;
+    if (ctx !== null && ctx.state === 'suspended') ctx.resume();
+    return ctx;
   }
 
+  // One short oscillator blip. `glide` bends the pitch down to that value
+  // over the note; pass 0 for a flat note.
   tone(pitch, span, wave = 'sine', level = 0.12, glide = 0) {
     const ctx = this.ensure();
-    if (!ctx || !this.enabled) return;
+    if (ctx === null) return;
+    if (!this.enabled) return;
     const voice = ctx.createOscillator();
     const amp = ctx.createGain();
     voice.type = wave;
     voice.frequency.setValueAtTime(pitch, ctx.currentTime);
-    if (glide) voice.frequency.exponentialRampToValueAtTime(Math.max(glide, 1), ctx.currentTime + span);
+    if (glide !== 0) {
+      voice.frequency.exponentialRampToValueAtTime(Math.max(glide, 1), ctx.currentTime + span);
+    }
     amp.gain.setValueAtTime(level, ctx.currentTime);
     amp.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + span);
     voice.connect(amp);
@@ -36,13 +45,19 @@ export class SoundFX {
     voice.stop(ctx.currentTime + span);
   }
 
+  // A burst of filtered noise — thuds, booms and rubble.
   noise(span, level = 0.2, cutoff = 1200) {
     const ctx = this.ensure();
-    if (!ctx || !this.enabled) return;
+    if (ctx === null) return;
+    if (!this.enabled) return;
     const count = Math.floor(ctx.sampleRate * span);
     const buffer = ctx.createBuffer(1, count, ctx.sampleRate);
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < count; i += 1) samples[i] = (Math.random() * 2 - 1) * (1 - i / count);
+    let i = 0;
+    while (i < count) {
+      samples[i] = (Math.random() * 2 - 1) * (1 - i / count);
+      i++;
+    }
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const filter = ctx.createBiquadFilter();
@@ -56,31 +71,34 @@ export class SoundFX {
     source.start();
   }
 
-  /** A wooden knock, louder and lower with harder impacts (strength 0..1). */
+  // A wooden knock, louder and lower with harder impacts (strength 0..1).
   thud(strength) {
-    if (strength < 0.15) return;
-    this.tone(90 + strength * 40, 0.12, 'sine', 0.05 + strength * 0.16, 45);
-    this.noise(0.08, strength * 0.1, 500);
+    if (strength >= 0.15) {
+      this.tone(90 + strength * 40, 0.12, 'sine', 0.05 + strength * 0.16, 45);
+      this.noise(0.08, strength * 0.1, 500);
+    }
   }
 
+  // The short blips below are [pitch, span, wave, level, glide] tables —
+  // one line each, so the ear can tell every tool apart at a glance.
   place() {
-    this.tone(320, 0.07, 'triangle', 0.1, 240);
+    this.tone(...[320, 0.07, 'triangle', 0.1, 240]);
   }
 
   pin() {
-    this.tone(520, 0.06, 'square', 0.07, 380);
+    this.tone(...[520, 0.06, 'square', 0.07, 380]);
   }
 
   rope() {
-    this.tone(240, 0.09, 'triangle', 0.09, 180);
+    this.tone(...[240, 0.09, 'triangle', 0.09, 180]);
   }
 
   erase() {
-    this.tone(200, 0.1, 'sawtooth', 0.06, 90);
+    this.tone(...[200, 0.1, 'sawtooth', 0.06, 90]);
   }
 
   deny() {
-    this.tone(140, 0.12, 'square', 0.07, 110);
+    this.tone(...[140, 0.12, 'square', 0.07, 110]);
   }
 
   boom() {
@@ -88,14 +106,15 @@ export class SoundFX {
     this.tone(70, 0.5, 'sine', 0.35, 28);
   }
 
+  // Four rising notes, staggered a tenth of a second apart.
   win() {
     const fanfare = [523, 659, 784, 1047];
-    fanfare.forEach((pitch, index) => {
+    for (const [index, pitch] of fanfare.entries()) {
       setTimeout(() => this.tone(pitch, 0.22, 'triangle', 0.12), index * 110);
-    });
+    }
   }
 
   click() {
-    this.tone(600, 0.04, 'triangle', 0.06);
+    this.tone(...[600, 0.04, 'triangle', 0.06]);
   }
 }
