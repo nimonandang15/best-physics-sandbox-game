@@ -1,5 +1,7 @@
-// Challenges and showcase scenes: three goals beyond free play, each with win
-// detection, plus the deterministic scenes the screenshots are taken from.
+// Goals beyond free play: three challenges, each with its own win test, plus
+// the fixed scenes the screenshots are taken from. Every scene plays the real
+// physics forward from a fresh world with a fixed seed, so the same seed
+// always stages the same frame.
 import { GROUND_Y, VIEW } from './config.js';
 import { addBox, addCircle, spawnParticles, stepWorld } from './physics.js';
 import { buildCart, buildRamp, buildRocket, buildTower, buildWreckingBall, newWorld, scatterProps, addPlankBetween, buildRopeBridge } from './world.js';
@@ -10,19 +12,19 @@ export const CHALLENGES = [
     id: 'bridge',
     name: 'Bridge Builder',
     blurb: 'Bridge the gap, then roll the cart across. The cart drives itself — your bridge must hold.',
-    setup: setupBridge,
+    setup: arrangeBridge,
   },
   {
     id: 'bomb',
     name: 'Bomb the Tower',
     blurb: 'You have 3 bombs. Flatten the tower — every crate must end up below the red line.',
-    setup: setupBomb,
+    setup: arrangeBomb,
   },
   {
     id: 'quake',
     name: 'Quake Test',
     blurb: 'The ground shakes for 8 seconds. Keep at least 6 crates standing tall.',
-    setup: setupQuake,
+    setup: arrangeQuake,
   },
 ];
 
@@ -32,7 +34,7 @@ export function challengeById(id) {
 
 // ---- Bridge Builder ----
 
-function setupBridge(world) {
+function arrangeBridge(world) {
   world.mode = 'bridge';
   world.challengeState = 'build';
   world.challengeMessage = 'Build a bridge across the gap, then press ENTER to roll the cart.';
@@ -49,7 +51,7 @@ function setupBridge(world) {
   addBox(world, 1085, GROUND_Y - 66, 46, 28, 0, { static: true, color: 'ball', material: 'ball' });
 }
 
-function updateBridge(world, dt) {
+function tickBridge(world, dt) {
   const cart = world.cart;
   if (!cart) return;
   if (world.challengeState === 'build') return;
@@ -72,7 +74,7 @@ function updateBridge(world, dt) {
 
 // ---- Bomb the Tower ----
 
-function setupBomb(world) {
+function arrangeBomb(world) {
   world.mode = 'bomb';
   world.challengeState = 'playing';
   world.challengeMessage = 'Place bombs (tool 9) near the tower — 3 bombs, flatten it below the red line.';
@@ -83,12 +85,12 @@ function setupBomb(world) {
   addCircle(world, 640, GROUND_Y - 6 * 57 - 30, 24, { color: 'ball', material: 'ball' });
 }
 
-function updateBomb(world, dt) {
+function tickBomb(world, dt) {
   if (world.challengeState !== 'playing') return;
   world.timer += dt;
   const line = GROUND_Y - 150;
-  const standing = world.tower.filter((b) => b.alive && b.y < line).length;
-  if (standing === 0 && world.timer > 2) {
+  const cratesUp = world.tower.filter((b) => b.alive && b.y < line).length;
+  if (cratesUp === 0 && world.timer > 2) {
     world.challengeState = 'won';
     world.challengeMessage = 'FLATTENED! The tower is down — every crate below the line.';
     world.score += 100;
@@ -104,7 +106,7 @@ function updateBomb(world, dt) {
 
 // ---- Quake Test ----
 
-function setupQuake(world) {
+function arrangeQuake(world) {
   world.mode = 'quake';
   world.challengeState = 'build';
   world.challengeMessage = 'Brace the tower with beams and ropes, then press ENTER to start the quake.';
@@ -112,7 +114,7 @@ function setupQuake(world) {
   buildTower(world, 640, GROUND_Y, 7, 1, 56);
 }
 
-function updateQuake(world, dt) {
+function tickQuake(world, dt) {
   if (world.challengeState === 'shaking') {
     world.timer += dt;
     if (world.timer >= 8) {
@@ -132,9 +134,9 @@ function updateQuake(world, dt) {
 
 /** Advance the active challenge; returns nothing, sets world.challengeState. */
 export function updateChallenge(world, dt) {
-  if (world.mode === 'bridge') updateBridge(world, dt);
-  else if (world.mode === 'bomb') updateBomb(world, dt);
-  else if (world.mode === 'quake') updateQuake(world, dt);
+  if (world.mode === 'bridge') tickBridge(world, dt);
+  else if (world.mode === 'bomb') tickBomb(world, dt);
+  else if (world.mode === 'quake') tickQuake(world, dt);
 }
 
 /** Start the active challenge's action phase (ENTER key / GO button). */
@@ -156,9 +158,9 @@ export function startChallenge(world) {
 // Each builds a fresh world, steps it a fixed number of times with a fixed seed,
 // and returns the world ready to render once. Deterministic: same seed, same frame.
 
-function stepN(world, seconds) {
-  const steps = Math.round(seconds / STEP);
-  for (let i = 0; i < steps; i += 1) {
+function advanceBy(world, seconds) {
+  const count = Math.round(seconds / STEP);
+  for (let i = 0; i < count; i += 1) {
     // No challenge updates in shots; plain physics.
     stepWorld(world, STEP);
   }
@@ -167,23 +169,23 @@ function stepN(world, seconds) {
 /** Title scene: a busy workshop — tower, rope bridge, cart and wrecking ball. */
 export function sceneStart(seed = 7) {
   const world = newWorld(seed);
-  const r = world.random;
+  const rng = world.random;
   buildTower(world, 300, GROUND_Y, 5, 2, 54);
   buildRopeBridge(world, 520, 860, GROUND_Y - 120);
   buildCart(world, 980, GROUND_Y - 60, { motor: 0 });
   buildWreckingBall(world, 1120, GROUND_Y - 20);
-  scatterProps(world, r);
+  scatterProps(world, rng);
   // A few planks mid-tumble for motion.
   addPlankBetween(world, 700, 300, 790, 330, 11, 'plank');
   addPlankBetween(world, 150, 260, 220, 300, 11, 'plank');
-  stepN(world, 2.2);
+  advanceBy(world, 2.2);
   return world;
 }
 
 /** Build scene: the bridge challenge half-built, cart waiting, planks in the air. */
 export function sceneBuild(seed = 7) {
   const world = newWorld(seed);
-  setupBridge(world);
+  arrangeBridge(world);
   // The player's half-finished bridge: planks leaning, one falling.
   addPlankBetween(world, 480, GROUND_Y - 8, 600, GROUND_Y - 30, 11, 'plank');
   addPlankBetween(world, 600, GROUND_Y - 30, 700, GROUND_Y - 60, 11, 'plank');
@@ -191,20 +193,20 @@ export function sceneBuild(seed = 7) {
   addPlankBetween(world, 640, 380, 730, 420, 11, 'plank');
   addCircle(world, 760, 300, 20, { color: 'ball', material: 'ball' });
   addBox(world, 560, 420, 52, 52, 0.4, { color: 'crate', material: 'crate' });
-  stepN(world, 1.6);
+  advanceBy(world, 1.6);
   return world;
 }
 
 /** Collapse scene: the bomb tower, one bomb just blown, crates flying. */
 export function sceneCollapse(seed = 7) {
   const world = newWorld(seed);
-  setupBomb(world);
-  const bomb = addCircle(world, 640, GROUND_Y - 60, 18, { color: 'bomb', material: 'bomb', bomb: 1, fuse: 0.01 });
-  bomb.fuse = 0.01;
+  arrangeBomb(world);
+  const first = addCircle(world, 640, GROUND_Y - 60, 18, { color: 'bomb', material: 'bomb', bomb: 1, fuse: 0.01 });
+  first.fuse = 0.01;
   // A second bomb mid-air for drama.
-  const bomb2 = addCircle(world, 700, 300, 18, { color: 'bomb', material: 'bomb', bomb: 1, fuse: 0.6 });
-  bomb2.fuse = 0.6;
-  stepN(world, 1.15);
+  const second = addCircle(world, 700, 300, 18, { color: 'bomb', material: 'bomb', bomb: 1, fuse: 0.6 });
+  second.fuse = 0.6;
+  advanceBy(world, 1.15);
   return world;
 }
 
@@ -222,7 +224,7 @@ export function sceneFlight(seed = 7) {
   addCircle(world, 900, 300, 20, { color: 'ball', material: 'ball' });
   addCircle(world, 950, 240, 16, { color: 'ball', material: 'ball' });
   addPlankBetween(world, 300, 200, 380, 240, 11, 'plank');
-  stepN(world, 0.7);
+  advanceBy(world, 0.7);
   return world;
 }
 

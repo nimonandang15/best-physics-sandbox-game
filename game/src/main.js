@@ -1,5 +1,5 @@
-// TUMBLEWORKS — a physics sandbox game. Entry point: fixed-step loop, screens,
-// tool input, challenges, save/load, and the ?shot= screenshot scenes.
+// TUMBLEWORKS — the game itself. Fixed-step loop, screens, tool input,
+// challenges, save/load, and the ?shot= screenshot scenes.
 import { GROUND_Y, STEP, VIEW } from './config.js';
 import { stepWorld } from './physics.js';
 import { newWorld, clearDynamic, loadScene, saveScene, buildTower, scatterProps, buildRopeBridge, buildCart } from './world.js';
@@ -15,9 +15,9 @@ const ctx = canvas.getContext('2d');
 canvas.width = VIEW.width;
 canvas.height = VIEW.height;
 
-const params = new URLSearchParams(window.location.search);
-const shotName = params.get('shot');
-const seed = Number(params.get('seed') || 7) || 7;
+const query = new URLSearchParams(window.location.search);
+const shotName = query.get('shot');
+const seed = Number(query.get('seed') || 7) || 7;
 
 const sound = new SoundFX();
 const input = newInput(canvas);
@@ -30,7 +30,7 @@ let slowMo = false;
 let savedScene = null;
 let lastWonState = '';
 
-function playSound(kind, power = 0.5) {
+function emitSound(kind, power = 0.5) {
   if (kind === 'thud') sound.thud(power);
   else if (kind === 'boom') sound.boom();
   else if (kind === 'place') sound.place();
@@ -43,12 +43,12 @@ function playSound(kind, power = 0.5) {
 }
 
 /** Drain the world's event queue into sounds. */
-function drainEvents() {
+function flushEvents() {
   let thuds = 0;
   for (const event of world.events) {
-    if (event.type === 'boom') playSound('boom');
+    if (event.type === 'boom') emitSound('boom');
     else if (event.type === 'thud' && thuds < 2) {
-      playSound('thud', event.power);
+      emitSound('thud', event.power);
       thuds += 1;
     }
   }
@@ -56,7 +56,7 @@ function drainEvents() {
 }
 
 /** Switch to a challenge (or back to free play) with a fresh world. */
-function pickMode(mode) {
+function chooseMode(mode) {
   const challenge = challengeById(mode);
   world = newWorld(seed);
   if (challenge) {
@@ -74,38 +74,38 @@ function pickMode(mode) {
   lastWonState = '';
 }
 
-function resetCurrentMode() {
-  pickMode(world.mode);
-  playSound('click');
+function restartMode() {
+  chooseMode(world.mode);
+  emitSound('click');
 }
 
-function frame(dt) {
+function tickFrame(dt) {
   if (!paused) {
     const scale = slowMo ? 0.25 : 1;
     stepWorld(world, dt * scale);
     updateChallenge(world, dt * scale);
     if (world.challengeState === 'won' && lastWonState !== 'won') {
-      playSound('win');
+      emitSound('win');
       lastWonState = 'won';
     } else if (world.challengeState === 'lost') {
       lastWonState = 'lost';
     }
-    drainEvents();
+    flushEvents();
   }
   render(ctx, world, toolState, screen, paused, slowMo);
 }
 
-let lastTime = performance.now();
-let accumulator = 0;
-function loop(now) {
-  const dt = Math.min((now - lastTime) / 1000, 0.1);
-  lastTime = now;
-  accumulator += dt;
-  while (accumulator >= STEP) {
-    frame(STEP);
-    accumulator -= STEP;
+let prevStamp = performance.now();
+let timeDebt = 0;
+function runLoop(now) {
+  const dt = Math.min((now - prevStamp) / 1000, 0.1);
+  prevStamp = now;
+  timeDebt += dt;
+  while (timeDebt >= STEP) {
+    tickFrame(STEP);
+    timeDebt -= STEP;
   }
-  requestAnimationFrame(loop);
+  requestAnimationFrame(runLoop);
 }
 
 // ---- screenshot mode: stage the scene, render once, stop ----
@@ -125,11 +125,11 @@ if (shotName) {
   scatterProps(world, world.random);
   world.challengeMessage = 'Free play — build anything. Pick a challenge below when you want a goal.';
   screen = 'title';
-  requestAnimationFrame(loop);
+  requestAnimationFrame(runLoop);
 }
 
 // ---- pointer input ----
-canvas.addEventListener('pointerdown', (event) => {
+function handlePress(event) {
   sound.ensure();
   const pos = pointerPos(input, event);
   input.down = true;
@@ -137,14 +137,14 @@ canvas.addEventListener('pointerdown', (event) => {
   input.mouseY = pos.y;
   if (screen === 'title') {
     screen = 'play';
-    playSound('click');
+    emitSound('click');
     return;
   }
   if (overToolbar(pos.y)) {
     const slot = toolbarSlotAt(pos.x);
     if (slot >= 0) {
       toolState.tool = TOOLS[slot].id;
-      playSound('click');
+      emitSound('click');
     }
     return;
   }
@@ -153,49 +153,52 @@ canvas.addEventListener('pointerdown', (event) => {
     return ctx.measureText(label).width;
   });
   if (chip) {
-    pickMode(chip);
-    playSound('click');
+    chooseMode(chip);
+    emitSound('click');
     return;
   }
   const result = toolPress(world, toolState, pos.x, pos.y, sound);
-  if (result) playSound(result);
-});
+  if (result) emitSound(result);
+}
 
-canvas.addEventListener('pointermove', (event) => {
+function handleDrag(event) {
   const pos = pointerPos(input, event);
   input.mouseX = pos.x;
   input.mouseY = pos.y;
   if (input.down && toolState.dragging) toolMove(toolState, pos.x, pos.y);
-});
+}
 
-window.addEventListener('pointerup', () => {
+function handleLift() {
   if (!input.down) return;
   input.down = false;
   if (screen !== 'play') return;
   const result = toolRelease(world, toolState, sound);
-  if (result) playSound(result);
-});
+  if (result) emitSound(result);
+}
 
+canvas.addEventListener('pointerdown', handlePress);
+canvas.addEventListener('pointermove', handleDrag);
+window.addEventListener('pointerup', handleLift);
 canvas.addEventListener('contextmenu', (event) => event.preventDefault());
 
 // ---- keyboard ----
-window.addEventListener('keydown', (event) => {
+function handleKey(event) {
   if (event.repeat) return;
   const key = event.key.toLowerCase();
   if (screen === 'title' && (key === 'enter' || key === ' ')) {
     screen = 'play';
-    playSound('click');
+    emitSound('click');
     return;
   }
   const tool = toolByKey(key);
   if (tool) {
     toolState.tool = tool.id;
-    playSound('click');
+    emitSound('click');
     return;
   }
   if (key === ' ') {
     paused = !paused;
-    playSound('click');
+    emitSound('click');
     event.preventDefault();
   } else if (key === 'shift') {
     slowMo = !slowMo;
@@ -204,26 +207,28 @@ window.addEventListener('keydown', (event) => {
   } else if (key === 'c') {
     clearDynamic(world);
     world.challengeMessage = 'Cleared — a fresh patch of sky.';
-    playSound('erase');
+    emitSound('erase');
   } else if (key === 's') {
     savedScene = saveScene(world);
     world.challengeMessage = 'Scene saved in memory (L to load it back).';
-    playSound('click');
+    emitSound('click');
   } else if (key === 'l') {
     if (savedScene && loadScene(world, savedScene)) {
       world.challengeMessage = 'Scene loaded.';
-      playSound('click');
+      emitSound('click');
     } else {
       world.challengeMessage = 'Nothing saved yet — press S first.';
-      playSound('deny');
+      emitSound('deny');
     }
   } else if (key === 'enter') {
     startChallenge(world);
-    playSound('click');
+    emitSound('click');
   } else if (key === 'm') {
     sound.enabled = !sound.enabled;
   }
-});
+}
+
+window.addEventListener('keydown', handleKey);
 
 window.addEventListener('keyup', (event) => {
   if (event.key === 'Shift') slowMo = false;
@@ -234,6 +239,6 @@ window.__tumbleworks = {
   get world() { return world; },
   get screen() { return screen; },
   challenges: CHALLENGES,
-  pickMode,
+  pickMode: chooseMode,
   version: '1.0.0',
 };

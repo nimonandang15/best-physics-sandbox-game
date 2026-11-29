@@ -1,61 +1,62 @@
-// Synthesised sound effects with WebAudio — no audio files, no network.
-// The context is created on the first user gesture; silent in screenshot mode.
+// TUMBLEWORKS sound: every effect is synthesised live with WebAudio —
+// no sound files, no network. The audio context is only created after the
+// player's first gesture, so screenshot mode stays silent.
 export class SoundFX {
   constructor() {
-    this.ctx = null;
+    this.audioCtx = null;
     this.enabled = true;
   }
 
   ensure() {
-    if (!this.ctx) {
+    if (!this.audioCtx) {
       try {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        this.ctx = new AudioContext();
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        this.audioCtx = new Ctor();
       } catch {
-        this.ctx = null;
+        this.audioCtx = null;
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
-    return this.ctx;
+    if (this.audioCtx && this.audioCtx.state === 'suspended') this.audioCtx.resume();
+    return this.audioCtx;
   }
 
-  tone(freq, dur, type = 'sine', gain = 0.12, slideTo = 0) {
+  tone(pitch, span, wave = 'sine', level = 0.12, glide = 0) {
     const ctx = this.ensure();
     if (!ctx || !this.enabled) return;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(slideTo, 1), ctx.currentTime + dur);
-    g.gain.setValueAtTime(gain, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    osc.connect(g);
-    g.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + dur);
+    const voice = ctx.createOscillator();
+    const amp = ctx.createGain();
+    voice.type = wave;
+    voice.frequency.setValueAtTime(pitch, ctx.currentTime);
+    if (glide) voice.frequency.exponentialRampToValueAtTime(Math.max(glide, 1), ctx.currentTime + span);
+    amp.gain.setValueAtTime(level, ctx.currentTime);
+    amp.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + span);
+    voice.connect(amp);
+    amp.connect(ctx.destination);
+    voice.start();
+    voice.stop(ctx.currentTime + span);
   }
 
-  noise(dur, gain = 0.2, lowpass = 1200) {
+  noise(span, level = 0.2, cutoff = 1200) {
     const ctx = this.ensure();
     if (!ctx || !this.enabled) return;
-    const len = Math.floor(ctx.sampleRate * dur);
-    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
+    const count = Math.floor(ctx.sampleRate * span);
+    const buffer = ctx.createBuffer(1, count, ctx.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < count; i += 1) samples[i] = (Math.random() * 2 - 1) * (1 - i / count);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = lowpass;
-    const g = ctx.createGain();
-    g.gain.value = gain;
-    src.connect(filter);
-    filter.connect(g);
-    g.connect(ctx.destination);
-    src.start();
+    filter.frequency.value = cutoff;
+    const amp = ctx.createGain();
+    amp.gain.value = level;
+    source.connect(filter);
+    filter.connect(amp);
+    amp.connect(ctx.destination);
+    source.start();
   }
 
-  /** A wooden thud, scaled by impact strength 0..1. */
+  /** A wooden knock, louder and lower with harder impacts (strength 0..1). */
   thud(strength) {
     if (strength < 0.15) return;
     this.tone(90 + strength * 40, 0.12, 'sine', 0.05 + strength * 0.16, 45);
@@ -88,9 +89,9 @@ export class SoundFX {
   }
 
   win() {
-    const notes = [523, 659, 784, 1047];
-    notes.forEach((f, i) => {
-      setTimeout(() => this.tone(f, 0.22, 'triangle', 0.12), i * 110);
+    const fanfare = [523, 659, 784, 1047];
+    fanfare.forEach((pitch, index) => {
+      setTimeout(() => this.tone(pitch, 0.22, 'triangle', 0.12), index * 110);
     });
   }
 

@@ -1,12 +1,12 @@
-// Rendering: everything the player sees, drawn on one canvas — sky, ground, bodies
+// Drawing: everything the player sees on one canvas — sky, ground, bodies
 // with material texture, stress-coloured joints, particles, the build toolbar,
-// the HUD and the title screen. The same renderer draws the live game and the
+// the HUD and the title screen. The same painter draws the live game and the
 // screenshot scenes, so a screenshot is always a real frame of the game.
 import { GROUND_Y, MATERIALS, SKY_BOTTOM, SKY_TOP, TOOLBAR_HEIGHT, VIEW } from './config.js';
 import { bodyVerts } from './physics.js';
 import { TOOLS } from './tools.js';
 
-function roundRect(ctx, x, y, w, h, r) {
+function roundBox(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -16,7 +16,7 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function stressColor(strain) {
+function strainHue(strain) {
   // Green (relaxed) -> amber -> red (about to snap).
   const t = Math.max(0, Math.min(1, strain));
   if (t < 0.5) {
@@ -27,15 +27,7 @@ function stressColor(strain) {
   return `rgb(255, ${Math.round(160 - 110 * k)}, 40)`;
 }
 
-export function drawBackground(ctx, world) {
-  const grad = ctx.createLinearGradient(0, 0, 0, VIEW.height);
-  grad.addColorStop(0, SKY_TOP);
-  grad.addColorStop(0.75, SKY_BOTTOM);
-  grad.addColorStop(1, '#ffe9b8');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-
-  // Sun.
+function paintSun(ctx) {
   ctx.fillStyle = '#ffd94d';
   ctx.beginPath();
   ctx.arc(1120, 90, 42, 0, Math.PI * 2);
@@ -44,19 +36,21 @@ export function drawBackground(ctx, world) {
   ctx.beginPath();
   ctx.arc(1120, 90, 62, 0, Math.PI * 2);
   ctx.fill();
+}
 
-  // Drifting clouds.
+function paintClouds(ctx, world) {
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  for (const c of world.clouds || []) {
-    const x = ((c.x + world.time * c.speed) % (VIEW.width + 200)) - 100;
+  for (const cloud of world.clouds || []) {
+    const x = ((cloud.x + world.time * cloud.speed) % (VIEW.width + 200)) - 100;
     ctx.beginPath();
-    ctx.ellipse(x, c.y, 46 * c.s, 18 * c.s, 0, 0, Math.PI * 2);
-    ctx.ellipse(x + 30 * c.s, c.y + 6, 34 * c.s, 14 * c.s, 0, 0, Math.PI * 2);
-    ctx.ellipse(x - 32 * c.s, c.y + 7, 30 * c.s, 12 * c.s, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, cloud.y, 46 * cloud.s, 18 * cloud.s, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 30 * cloud.s, cloud.y + 6, 34 * cloud.s, 14 * cloud.s, 0, 0, Math.PI * 2);
+    ctx.ellipse(x - 32 * cloud.s, cloud.y + 7, 30 * cloud.s, 12 * cloud.s, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+}
 
-  // Distant hills.
+function paintHills(ctx) {
   ctx.fillStyle = '#a8cf8e';
   ctx.beginPath();
   ctx.moveTo(0, GROUND_Y);
@@ -66,8 +60,9 @@ export function drawBackground(ctx, world) {
   ctx.lineTo(1280, GROUND_Y);
   ctx.closePath();
   ctx.fill();
+}
 
-  // Ground.
+function paintGround(ctx, world) {
   const shakeX = world.shake || 0;
   ctx.save();
   ctx.translate(shakeX, 0);
@@ -96,124 +91,152 @@ export function drawBackground(ctx, world) {
   ctx.restore();
 }
 
-function drawBody(ctx, body) {
+export function drawBackground(ctx, world) {
+  const grad = ctx.createLinearGradient(0, 0, 0, VIEW.height);
+  grad.addColorStop(0, SKY_TOP);
+  grad.addColorStop(0.75, SKY_BOTTOM);
+  grad.addColorStop(1, '#ffe9b8');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, VIEW.width, VIEW.height);
+
+  paintSun(ctx);
+  paintClouds(ctx, world);
+  paintHills(ctx);
+  paintGround(ctx, world);
+}
+
+function paintWheelSpokes(ctx, body, mat) {
+  ctx.strokeStyle = mat.grain;
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i / 5) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * (body.r - 3), Math.sin(a) * (body.r - 3));
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#c8ccd2';
+  ctx.beginPath();
+  ctx.arc(0, 0, 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function paintBombFuse(ctx, body) {
+  ctx.strokeStyle = '#8a5a28';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, -body.r);
+  ctx.quadraticCurveTo(6, -body.r - 10, 2, -body.r - 14);
+  ctx.stroke();
+  const blink = 0.5 + 0.5 * Math.sin(Date.now() / 90);
+  ctx.fillStyle = `rgba(255, ${Math.round(150 + 100 * blink)}, 40, ${0.5 + 0.5 * blink})`;
+  ctx.beginPath();
+  ctx.arc(2, -body.r - 16, 4 + 3 * blink, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function paintCircleBody(ctx, body, mat) {
+  ctx.beginPath();
+  ctx.arc(0, 0, body.r, 0, Math.PI * 2);
+  ctx.fillStyle = mat.fill;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = mat.edge;
+  ctx.stroke();
+  if (body.material === 'wheel') {
+    paintWheelSpokes(ctx, body, mat);
+  } else if (body.material === 'ball') {
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.beginPath();
+    ctx.arc(-body.r * 0.35, -body.r * 0.4, body.r * 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (body.bomb > 0) {
+    paintBombFuse(ctx, body);
+  }
+}
+
+function paintWoodGrain(ctx, body, mat) {
+  ctx.strokeStyle = mat.grain;
+  ctx.lineWidth = 1.5;
+  const w = body.w || 60;
+  const h = body.h || 60;
+  ctx.beginPath();
+  ctx.moveTo(-w / 2 + 6, 0);
+  ctx.lineTo(w / 2 - 6, 0);
+  ctx.stroke();
+  if (h > 30) {
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + 6, -h / 4);
+    ctx.lineTo(w / 2 - 6, -h / 4);
+    ctx.moveTo(-w / 2 + 6, h / 4);
+    ctx.lineTo(w / 2 - 6, h / 4);
+    ctx.stroke();
+  }
+  if (body.material === 'crate') {
+    // Corner bolts.
+    ctx.fillStyle = mat.edge;
+    for (const [bx, by] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      ctx.beginPath();
+      ctx.arc(bx * (w / 2 - 8), by * (h / 2 - 8), 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function paintPolyBody(ctx, body, mat) {
+  const verts = body.verts;
+  ctx.beginPath();
+  ctx.moveTo(verts[0].x, verts[0].y);
+  for (let i = 1; i < verts.length; i += 1) ctx.lineTo(verts[i].x, verts[i].y);
+  ctx.closePath();
+  ctx.fillStyle = mat.fill;
+  ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = mat.edge;
+  ctx.stroke();
+  if (body.material === 'wood' || body.material === 'plank' || body.material === 'crate') {
+    paintWoodGrain(ctx, body, mat);
+  } else if (body.material === 'beam' || body.material === 'metal') {
+    ctx.strokeStyle = mat.grain;
+    ctx.lineWidth = 2;
+    const w = body.w || 60;
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + 5, -3);
+    ctx.lineTo(w / 2 - 5, -3);
+    ctx.moveTo(-w / 2 + 5, 3);
+    ctx.lineTo(w / 2 - 5, 3);
+    ctx.stroke();
+  }
+  if (body.material === 'rocket') {
+    // Window.
+    ctx.fillStyle = '#7ec8e3';
+    ctx.beginPath();
+    ctx.arc(0, -12, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = mat.edge;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+function paintBody(ctx, body) {
   const mat = MATERIALS[body.material] || MATERIALS.wood;
   ctx.save();
   ctx.translate(body.x, body.y);
   ctx.rotate(body.angle);
-  if (body.shape === 'circle') {
-    ctx.beginPath();
-    ctx.arc(0, 0, body.r, 0, Math.PI * 2);
-    ctx.fillStyle = mat.fill;
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = mat.edge;
-    ctx.stroke();
-    if (body.material === 'wheel') {
-      // Spokes and hub.
-      ctx.strokeStyle = mat.grain;
-      ctx.lineWidth = 3;
-      for (let i = 0; i < 5; i += 1) {
-        const a = (i / 5) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(a) * (body.r - 3), Math.sin(a) * (body.r - 3));
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#c8ccd2';
-      ctx.beginPath();
-      ctx.arc(0, 0, 5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (body.material === 'ball') {
-      ctx.fillStyle = 'rgba(255,255,255,0.35)';
-      ctx.beginPath();
-      ctx.arc(-body.r * 0.35, -body.r * 0.4, body.r * 0.3, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (body.bomb > 0) {
-      // Fuse spark.
-      ctx.strokeStyle = '#8a5a28';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(0, -body.r);
-      ctx.quadraticCurveTo(6, -body.r - 10, 2, -body.r - 14);
-      ctx.stroke();
-      const blink = 0.5 + 0.5 * Math.sin(Date.now() / 90);
-      ctx.fillStyle = `rgba(255, ${Math.round(150 + 100 * blink)}, 40, ${0.5 + 0.5 * blink})`;
-      ctx.beginPath();
-      ctx.arc(2, -body.r - 16, 4 + 3 * blink, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else {
-    const verts = body.verts;
-    ctx.beginPath();
-    ctx.moveTo(verts[0].x, verts[0].y);
-    for (let i = 1; i < verts.length; i += 1) ctx.lineTo(verts[i].x, verts[i].y);
-    ctx.closePath();
-    ctx.fillStyle = mat.fill;
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = mat.edge;
-    ctx.stroke();
-    // Wood grain along the long axis.
-    if (body.material === 'wood' || body.material === 'plank' || body.material === 'crate') {
-      ctx.strokeStyle = mat.grain;
-      ctx.lineWidth = 1.5;
-      const w = body.w || 60;
-      const h = body.h || 60;
-      ctx.beginPath();
-      ctx.moveTo(-w / 2 + 6, 0);
-      ctx.lineTo(w / 2 - 6, 0);
-      ctx.stroke();
-      if (h > 30) {
-        ctx.beginPath();
-        ctx.moveTo(-w / 2 + 6, -h / 4);
-        ctx.lineTo(w / 2 - 6, -h / 4);
-        ctx.moveTo(-w / 2 + 6, h / 4);
-        ctx.lineTo(w / 2 - 6, h / 4);
-        ctx.stroke();
-      }
-      if (body.material === 'crate') {
-        // Corner bolts.
-        ctx.fillStyle = mat.edge;
-        for (const [bx, by] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-          ctx.beginPath();
-          ctx.arc(bx * (w / 2 - 8), by * (h / 2 - 8), 3, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    } else if (body.material === 'beam' || body.material === 'metal') {
-      ctx.strokeStyle = mat.grain;
-      ctx.lineWidth = 2;
-      const w = body.w || 60;
-      ctx.beginPath();
-      ctx.moveTo(-w / 2 + 5, -3);
-      ctx.lineTo(w / 2 - 5, -3);
-      ctx.moveTo(-w / 2 + 5, 3);
-      ctx.lineTo(w / 2 - 5, 3);
-      ctx.stroke();
-    }
-    if (body.material === 'rocket') {
-      // Window.
-      ctx.fillStyle = '#7ec8e3';
-      ctx.beginPath();
-      ctx.arc(0, -12, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = mat.edge;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-  }
+  if (body.shape === 'circle') paintCircleBody(ctx, body, mat);
+  else paintPolyBody(ctx, body, mat);
   ctx.restore();
 }
 
-function drawJoint(ctx, joint) {
+function paintJoint(ctx, joint) {
   if (joint.broken) return;
   // Anchor points in world space.
-  const aLocal = joint.a;
-  const c = Math.cos(aLocal.angle);
-  const s = Math.sin(aLocal.angle);
-  const ax = aLocal.x + joint.ax * c - joint.ay * s;
-  const ay = aLocal.y + joint.ax * s + joint.ay * c;
+  const aBody = joint.a;
+  const c = Math.cos(aBody.angle);
+  const s = Math.sin(aBody.angle);
+  const ax = aBody.x + joint.ax * c - joint.ay * s;
+  const ay = aBody.y + joint.ax * s + joint.ay * c;
   let bx;
   let by;
   if (joint.b) {
@@ -227,7 +250,7 @@ function drawJoint(ctx, joint) {
   }
   if (joint.type === 'rope') {
     const slack = Math.hypot(bx - ax, by - ay) - joint.rest;
-    ctx.strokeStyle = slack > 2 ? stressColor(joint.strain) : '#7a5c33';
+    ctx.strokeStyle = slack > 2 ? strainHue(joint.strain) : '#7a5c33';
     ctx.lineWidth = slack > 2 ? 3.5 : 2.5;
     ctx.beginPath();
     if (slack <= 2) {
@@ -254,7 +277,7 @@ function drawJoint(ctx, joint) {
   }
 }
 
-function drawParticles(ctx, world) {
+function paintParticles(ctx, world) {
   for (const p of world.particles) {
     ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
     ctx.fillStyle = p.color;
@@ -277,7 +300,7 @@ export function drawGhost(ctx, state) {
     ctx.translate((startX + curX) / 2, (startY + curY) / 2);
     ctx.rotate(angle);
     ctx.fillStyle = state.tool === 'beam' ? '#7d8a99' : '#d9a860';
-    roundRect(ctx, -Math.max(len, 20) / 2, -6, Math.max(len, 20), 12, 4);
+    roundBox(ctx, -Math.max(len, 20) / 2, -6, Math.max(len, 20), 12, 4);
     ctx.fill();
   } else if (state.tool === 'rope') {
     ctx.strokeStyle = '#7a5c33';
@@ -300,7 +323,7 @@ export function drawGhost(ctx, state) {
   ctx.fillText(`${Math.round(len)} px`, curX + 10, curY - 10);
 }
 
-function drawToolIcon(ctx, tool, x, y, size) {
+function paintToolGlyph(ctx, tool, x, y, size) {
   ctx.save();
   ctx.translate(x, y);
   ctx.strokeStyle = '#2b2f36';
@@ -309,7 +332,7 @@ function drawToolIcon(ctx, tool, x, y, size) {
   if (tool.id === 'beam' || tool.id === 'plank') {
     ctx.rotate(-0.5);
     ctx.fillStyle = tool.id === 'beam' ? '#7d8a99' : '#d9a860';
-    roundRect(ctx, -size / 2, -5, size, 10, 3);
+    roundBox(ctx, -size / 2, -5, size, 10, 3);
     ctx.fill();
   } else if (tool.id === 'box') {
     ctx.fillStyle = '#b98a4e';
@@ -398,15 +421,15 @@ export function drawToolbar(ctx, state, world) {
     const x = startX + i * slot;
     const active = state.tool === tool.id;
     ctx.fillStyle = active ? '#ffd23c' : 'rgba(255,255,255,0.08)';
-    roundRect(ctx, x, 8, 84, 48, 8);
+    roundBox(ctx, x, 8, 84, 48, 8);
     ctx.fill();
     if (active) {
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 2;
-      roundRect(ctx, x, 8, 84, 48, 8);
+      roundBox(ctx, x, 8, 84, 48, 8);
       ctx.stroke();
     }
-    drawToolIcon(ctx, tool, x + 24, 32, 30);
+    paintToolGlyph(ctx, tool, x + 24, 32, 30);
     ctx.fillStyle = active ? '#1a1a1a' : '#e8eef5';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'left';
@@ -448,7 +471,7 @@ export function drawHud(ctx, state, world, paused, slowMo) {
     const w = ctx.measureText(chip.label).width + 22;
     const active = (world.mode === 'sandbox' && chip.id === 'sandbox') || world.mode === chip.id;
     ctx.fillStyle = active ? '#ffd23c' : 'rgba(20, 28, 38, 0.75)';
-    roundRect(ctx, x, y, w, 30, 15);
+    roundBox(ctx, x, y, w, 30, 15);
     ctx.fill();
     ctx.fillStyle = active ? '#1a1a1a' : '#e8eef5';
     ctx.textAlign = 'left';
@@ -461,7 +484,7 @@ export function drawHud(ctx, state, world, paused, slowMo) {
   ctx.fillStyle = 'rgba(20, 28, 38, 0.8)';
   const help = 'Drag to build · R rotate · Space pause · Shift slow-mo · C clear · S save · L load';
   const hw = ctx.measureText(help).width + 18;
-  roundRect(ctx, VIEW.width - hw - 12, y, hw, 30, 8);
+  roundBox(ctx, VIEW.width - hw - 12, y, hw, 30, 8);
   ctx.fill();
   ctx.fillStyle = '#e8eef5';
   ctx.font = '12px sans-serif';
@@ -474,7 +497,7 @@ export function drawHud(ctx, state, world, paused, slowMo) {
     ctx.fillStyle = 'rgba(20, 28, 38, 0.8)';
     const hint = `${tool.name}: ${tool.hint}`;
     const tw = ctx.measureText(hint).width + 18;
-    roundRect(ctx, 16, VIEW.height - 84, tw, 28, 8);
+    roundBox(ctx, 16, VIEW.height - 84, tw, 28, 8);
     ctx.fill();
     ctx.fillStyle = '#ffd23c';
     ctx.fillText(hint, 25, VIEW.height - 69);
@@ -488,7 +511,7 @@ export function drawHud(ctx, state, world, paused, slowMo) {
     const won = world.challengeState === 'won';
     const lost = world.challengeState === 'lost';
     ctx.fillStyle = won ? 'rgba(46, 125, 50, 0.92)' : lost ? 'rgba(150, 40, 30, 0.92)' : 'rgba(20, 28, 38, 0.85)';
-    roundRect(ctx, (VIEW.width - mw) / 2, TOOLBAR_HEIGHT + 12, mw, 36, 10);
+    roundBox(ctx, (VIEW.width - mw) / 2, TOOLBAR_HEIGHT + 12, mw, 36, 10);
     ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.fillText(world.challengeMessage, VIEW.width / 2, TOOLBAR_HEIGHT + 31);
@@ -557,12 +580,12 @@ export function drawTitle(ctx, world) {
 export function render(ctx, world, state, screen, paused, slowMo) {
   ctx.clearRect(0, 0, VIEW.width, VIEW.height);
   drawBackground(ctx, world);
-  for (const joint of world.joints) drawJoint(ctx, joint);
+  for (const joint of world.joints) paintJoint(ctx, joint);
   for (const body of world.bodies) {
     if (body.static && body.y > GROUND_Y + 40 && body.w > VIEW.width) continue; // ground slab
-    drawBody(ctx, body);
+    paintBody(ctx, body);
   }
-  drawParticles(ctx, world);
+  paintParticles(ctx, world);
   drawGhost(ctx, state);
   drawToolbar(ctx, state, world);
   drawHud(ctx, state, world, paused, slowMo);
